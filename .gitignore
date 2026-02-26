@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+
+# Pytest / tools
+.pytest_cache/
+.ruff_cache/
+
+# OSMnx tile/graph cache
+cache/
+
+# Environment
+.env
+
+# OS
+.DS_Store

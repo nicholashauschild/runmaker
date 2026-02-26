@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RunMaker</title>
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <div id="sidebar">
+    <h1>RunMaker</h1>
+    <form id="route-form">
+      <div class="field">
+        <label for="start-location">Start location</label>
+        <input
+          id="start-location"
+          name="start_location"
+          type="text"
+          placeholder="Boston Common, Boston MA"
+          required
+        />
+      </div>
+
+      <div class="field">
+        <label for="distance">Distance</label>
+        <div class="input-row">
+          <input
+            id="distance"
+            name="distance"
+            type="number"
+            min="0.1"
+            step="0.1"
+            value="5"
+            required
+          />
+          <select id="distance-unit" name="distance_unit">
+            <option value="km">km</option>
+            <option value="miles">miles</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="route-type">Route type</label>
+        <select id="route-type" name="route_type">
+          <option value="loop">Loop</option>
+          <option value="point_to_point">Point to point</option>
+        </select>
+      </div>
+
+      <button type="submit" id="generate-btn">Generate route</button>
+    </form>
+
+    <div id="status-message" class="hidden"></div>
+
+    <div id="route-info" class="hidden">
+      <h2>Route info</h2>
+      <p>Distance: <span id="route-distance">—</span> km</p>
+      <p>Type: <span id="route-type-display">—</span></p>
+    </div>
+  </div>
+
+  <div id="map"></div>
+
+  <!-- Leaflet JS -->
+  <!-- <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV/XN2GqkI="
+    crossorigin=""
+  ></script> -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+
+  <script type="module" src="/static/js/map.js"></script>
+</body>
+</html>
