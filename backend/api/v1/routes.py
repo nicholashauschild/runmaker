@@ -42,7 +42,14 @@ async def generate_route(request: RouteRequest) -> RouteResponse:
 
     # 3. Generate the route.
     coordinates = await _route_generator_service.generate(
-        lat, lon, distance_meters, request.route_type
+        lat,
+        lon,
+        distance_meters,
+        request.route_type,
+        request.surface_preference,
+        request.elevation_preference,
+        request.pedestrian_paths,
+        request.avoid_busy_roads,
     )
 
     # 4. Compute actual route distance from the returned path.

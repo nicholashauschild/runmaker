@@ -57,6 +57,40 @@
         </select>
       </div>
 
+      <details class="advanced-settings">
+        <summary>Advanced settings</summary>
+        <div class="advanced-fields">
+          <div class="field">
+            <label for="surface-preference">Surface preference</label>
+            <select id="surface-preference" name="surface_preference">
+              <option value="paved_only" selected>Paved only</option>
+              <option value="any">Any surface</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="elevation-preference">Elevation preference</label>
+            <select id="elevation-preference" name="elevation_preference">
+              <option value="no_preference" selected>No preference</option>
+              <option value="flat">Flat</option>
+              <option value="hilly">Hilly</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="pedestrian-paths">Pedestrian paths</label>
+            <select id="pedestrian-paths" name="pedestrian_paths">
+              <option value="no_preference" selected>No preference</option>
+              <option value="prefer">Prefer</option>
+            </select>
+          </div>
+          <div class="field field--checkbox">
+            <label class="checkbox-label">
+              <input id="avoid-busy-roads" name="avoid_busy_roads" type="checkbox" checked />
+              Avoid busy roads
+            </label>
+          </div>
+        </div>
+      </details>
+
       <button type="submit" id="generate-btn">Generate route</button>
     </form>
 

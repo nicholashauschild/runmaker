@@ -35,8 +35,7 @@ def service() -> RouteGeneratorService:
 def _all_coords_in_bounds(coords: list[tuple[float, float]]) -> bool:
     """Return True if every coordinate pair falls within the expected bounding box."""
     return all(
-        LAT_MIN <= lat <= LAT_MAX and LON_MIN <= lon <= LON_MAX
-        for lat, lon in coords
+        LAT_MIN <= lat <= LAT_MAX and LON_MIN <= lon <= LON_MAX for lat, lon in coords
     )
 
 
@@ -85,9 +84,7 @@ class TestLoopRouteRealGraph:
         coords = self._run(service, boston_graph, 800.0)
         assert _all_coords_in_bounds(coords)
 
-    def test_loop_raises_when_distance_too_large_for_graph(
-        self, service, boston_graph
-    ):
+    def test_loop_raises_when_distance_too_large_for_graph(self, service, boston_graph):
         """A distance that puts the turnaround outside the graph raises HTTP 500."""
         from fastapi import HTTPException
 
@@ -140,9 +137,7 @@ class TestPointToPointRouteRealGraph:
         coords = self._run(service, boston_graph, 500.0)
         assert _all_coords_in_bounds(coords)
 
-    def test_p2p_raises_when_distance_too_large_for_graph(
-        self, service, boston_graph
-    ):
+    def test_p2p_raises_when_distance_too_large_for_graph(self, service, boston_graph):
         """A distance that puts the endpoint outside the graph raises HTTP 500."""
         from fastapi import HTTPException
 

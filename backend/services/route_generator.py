@@ -8,7 +8,12 @@ import networkx as nx
 import osmnx as ox
 from fastapi import HTTPException
 
-from backend.models.route import RouteType
+from backend.models.route import (
+    ElevationPreference,
+    PedestrianPaths,
+    RouteType,
+    SurfacePreference,
+)
 
 
 class RouteGeneratorService:
@@ -24,6 +29,10 @@ class RouteGeneratorService:
         lon: float,
         distance_meters: float,
         route_type: RouteType,
+        surface_preference: SurfacePreference = SurfacePreference.PAVED_ONLY,
+        elevation_preference: ElevationPreference = ElevationPreference.NO_PREFERENCE,
+        pedestrian_paths: PedestrianPaths = PedestrianPaths.NO_PREFERENCE,
+        avoid_busy_roads: bool = True,
     ) -> list[tuple[float, float]]:
         """Generate a running route from the given start point.
 
@@ -32,6 +41,10 @@ class RouteGeneratorService:
             lon: Start longitude.
             distance_meters: Target route distance in metres.
             route_type: ``RouteType.LOOP`` or ``RouteType.POINT_TO_POINT``.
+            surface_preference: Preferred surface type.
+            elevation_preference: Preferred elevation profile.
+            pedestrian_paths: Preference for pedestrian-only paths.
+            avoid_busy_roads: Whether to avoid busy roads.
 
         Returns:
             An ordered list of ``(lat, lon)`` tuples forming the route.
@@ -48,6 +61,10 @@ class RouteGeneratorService:
                 lon,
                 distance_meters,
                 route_type,
+                surface_preference,
+                elevation_preference,
+                pedestrian_paths,
+                avoid_busy_roads,
             )
         except HTTPException:
             raise
@@ -68,6 +85,10 @@ class RouteGeneratorService:
         lon: float,
         distance_meters: float,
         route_type: RouteType,
+        surface_preference: SurfacePreference = SurfacePreference.PAVED_ONLY,
+        elevation_preference: ElevationPreference = ElevationPreference.NO_PREFERENCE,
+        pedestrian_paths: PedestrianPaths = PedestrianPaths.NO_PREFERENCE,
+        avoid_busy_roads: bool = True,
     ) -> list[tuple[float, float]]:
         """Synchronous route generation — called from a thread-pool executor.
 
@@ -76,6 +97,10 @@ class RouteGeneratorService:
             lon: Start longitude.
             distance_meters: Target route distance in metres.
             route_type: ``RouteType.LOOP`` or ``RouteType.POINT_TO_POINT``.
+            surface_preference: Preferred surface type.
+            elevation_preference: Preferred elevation profile.
+            pedestrian_paths: Preference for pedestrian-only paths.
+            avoid_busy_roads: Whether to avoid busy roads.
 
         Returns:
             An ordered list of ``(lat, lon)`` tuples.
@@ -83,6 +108,7 @@ class RouteGeneratorService:
         Raises:
             HTTPException: 500 if no suitable route can be found.
         """
+        # Advanced criteria accepted but not yet applied — see routing branch.
         if route_type == RouteType.LOOP:
             radius = distance_meters * 0.55
         else:

@@ -119,6 +119,10 @@ form.addEventListener("submit", async (event) => {
     distance: parseFloat(formData.get("distance")),
     distance_unit: formData.get("distance_unit"),
     route_type: formData.get("route_type"),
+    surface_preference: formData.get("surface_preference"),
+    elevation_preference: formData.get("elevation_preference"),
+    pedestrian_paths: formData.get("pedestrian_paths"),
+    avoid_busy_roads: formData.get("avoid_busy_roads") === "on",
   };
 
   try {

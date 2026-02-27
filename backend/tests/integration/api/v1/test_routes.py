@@ -12,7 +12,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from backend.main import app
-from backend.models.route import RouteType
+from backend.models.route import (
+    ElevationPreference,
+    PedestrianPaths,
+    RouteType,
+    SurfacePreference,
+)
 
 
 # ── Fixtures ───────────────────────────────────────────────────────
@@ -197,3 +202,72 @@ class TestGenerateRouteErrors:
             )
         assert response.status_code == 500
         assert "detail" in response.json()
+
+
+# ── Advanced settings pass-through ─────────────────────────────────
+
+
+class TestAdvancedSettingsPassThrough:
+    """Verify advanced fields are accepted and forwarded through the full stack."""
+
+    async def test_non_default_advanced_fields_return_200(
+        self, client: AsyncClient, mock_nominatim, mock_generate_sync
+    ):
+        """All 4 advanced fields with non-default values returns HTTP 200."""
+        response = await client.post(
+            "/api/v1/routes/generate",
+            json={
+                "start_location": "Boston Common",
+                "distance": 5.0,
+                "distance_unit": "km",
+                "route_type": "loop",
+                "surface_preference": "any",
+                "elevation_preference": "flat",
+                "pedestrian_paths": "prefer",
+                "avoid_busy_roads": False,
+            },
+        )
+        assert response.status_code == 200
+
+    async def test_non_default_advanced_fields_forwarded_to_generate_sync(
+        self, client: AsyncClient, mock_nominatim, mock_generate_sync
+    ):
+        """Non-default advanced fields reach _generate_sync with correct values."""
+        await client.post(
+            "/api/v1/routes/generate",
+            json={
+                "start_location": "Boston Common",
+                "distance": 5.0,
+                "distance_unit": "km",
+                "route_type": "loop",
+                "surface_preference": "any",
+                "elevation_preference": "hilly",
+                "pedestrian_paths": "prefer",
+                "avoid_busy_roads": False,
+            },
+        )
+        args = mock_generate_sync.call_args.args
+        assert args[4] == SurfacePreference.ANY
+        assert args[5] == ElevationPreference.HILLY
+        assert args[6] == PedestrianPaths.PREFER
+        assert args[7] is False
+
+    async def test_omitting_advanced_fields_uses_defaults_in_generate_sync(
+        self, client: AsyncClient, mock_nominatim, mock_generate_sync
+    ):
+        """Omitting advanced fields results in defaults reaching _generate_sync."""
+        response = await client.post(
+            "/api/v1/routes/generate",
+            json={
+                "start_location": "Boston Common",
+                "distance": 5.0,
+                "distance_unit": "km",
+                "route_type": "loop",
+            },
+        )
+        assert response.status_code == 200
+        args = mock_generate_sync.call_args.args
+        assert args[4] == SurfacePreference.PAVED_ONLY
+        assert args[5] == ElevationPreference.NO_PREFERENCE
+        assert args[6] == PedestrianPaths.NO_PREFERENCE
+        assert args[7] is True

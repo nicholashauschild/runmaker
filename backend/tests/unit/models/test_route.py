@@ -3,7 +3,14 @@
 import pytest
 from pydantic import ValidationError
 
-from backend.models.route import DistanceUnit, RouteRequest, RouteType
+from backend.models.route import (
+    DistanceUnit,
+    ElevationPreference,
+    PedestrianPaths,
+    RouteRequest,
+    RouteType,
+    SurfacePreference,
+)
 
 
 class TestRouteRequest:
@@ -94,4 +101,67 @@ class TestRouteRequest:
                 distance=5.0,
                 distance_unit=DistanceUnit.KM,
                 route_type="zigzag",  # type: ignore[arg-type]
+            )
+
+    def test_advanced_fields_default_when_omitted(self):
+        """Omitting all 4 advanced fields results in their documented defaults."""
+        req = RouteRequest(
+            start_location="Boston Common",
+            distance=5.0,
+            distance_unit=DistanceUnit.KM,
+            route_type=RouteType.LOOP,
+        )
+        assert req.surface_preference == SurfacePreference.PAVED_ONLY
+        assert req.elevation_preference == ElevationPreference.NO_PREFERENCE
+        assert req.pedestrian_paths == PedestrianPaths.NO_PREFERENCE
+        assert req.avoid_busy_roads is True
+
+    def test_advanced_fields_accept_explicit_values(self):
+        """Explicit non-default values for all 4 advanced fields are accepted."""
+        req = RouteRequest(
+            start_location="Boston Common",
+            distance=5.0,
+            distance_unit=DistanceUnit.KM,
+            route_type=RouteType.LOOP,
+            surface_preference=SurfacePreference.ANY,
+            elevation_preference=ElevationPreference.HILLY,
+            pedestrian_paths=PedestrianPaths.PREFER,
+            avoid_busy_roads=False,
+        )
+        assert req.surface_preference == SurfacePreference.ANY
+        assert req.elevation_preference == ElevationPreference.HILLY
+        assert req.pedestrian_paths == PedestrianPaths.PREFER
+        assert req.avoid_busy_roads is False
+
+    def test_invalid_surface_preference_raises(self):
+        """An unrecognised surface_preference value produces a ValidationError."""
+        with pytest.raises(ValidationError):
+            RouteRequest(
+                start_location="Somewhere",
+                distance=5.0,
+                distance_unit=DistanceUnit.KM,
+                route_type=RouteType.LOOP,
+                surface_preference="cobblestone",  # type: ignore[arg-type]
+            )
+
+    def test_invalid_elevation_preference_raises(self):
+        """An unrecognised elevation_preference value produces a ValidationError."""
+        with pytest.raises(ValidationError):
+            RouteRequest(
+                start_location="Somewhere",
+                distance=5.0,
+                distance_unit=DistanceUnit.KM,
+                route_type=RouteType.LOOP,
+                elevation_preference="extreme",  # type: ignore[arg-type]
+            )
+
+    def test_invalid_pedestrian_paths_raises(self):
+        """An unrecognised pedestrian_paths value produces a ValidationError."""
+        with pytest.raises(ValidationError):
+            RouteRequest(
+                start_location="Somewhere",
+                distance=5.0,
+                distance_unit=DistanceUnit.KM,
+                route_type=RouteType.LOOP,
+                pedestrian_paths="always",  # type: ignore[arg-type]
             )

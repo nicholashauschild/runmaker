@@ -19,6 +19,28 @@ class RouteType(str, Enum):
     POINT_TO_POINT = "point_to_point"
 
 
+class SurfacePreference(str, Enum):
+    """Surface type preference for route generation."""
+
+    PAVED_ONLY = "paved_only"
+    ANY = "any"
+
+
+class ElevationPreference(str, Enum):
+    """Elevation profile preference for route generation."""
+
+    FLAT = "flat"
+    HILLY = "hilly"
+    NO_PREFERENCE = "no_preference"
+
+
+class PedestrianPaths(str, Enum):
+    """Preference for including pedestrian-only paths."""
+
+    PREFER = "prefer"
+    NO_PREFERENCE = "no_preference"
+
+
 class RouteRequest(BaseModel):
     """Input payload for route generation."""
 
@@ -38,6 +60,22 @@ class RouteRequest(BaseModel):
     route_type: RouteType = Field(
         ...,
         description='Shape of the route: "loop" or "point_to_point".',
+    )
+    surface_preference: SurfacePreference = Field(
+        default=SurfacePreference.PAVED_ONLY,
+        description='Surface type preference: "paved_only" or "any".',
+    )
+    elevation_preference: ElevationPreference = Field(
+        default=ElevationPreference.NO_PREFERENCE,
+        description='Elevation preference: "flat", "hilly", or "no_preference".',
+    )
+    pedestrian_paths: PedestrianPaths = Field(
+        default=PedestrianPaths.NO_PREFERENCE,
+        description='Pedestrian path preference: "prefer" or "no_preference".',
+    )
+    avoid_busy_roads: bool = Field(
+        default=True,
+        description="Whether to avoid busy roads when generating the route.",
     )
 
 
