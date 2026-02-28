@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import networkx as nx
 import pytest
 
+from backend.models.route import PedestrianPaths, SurfacePreference
 from backend.services.route_generator import RouteGeneratorService
 
 
@@ -296,3 +297,171 @@ class TestBuildPointToPoint:
 
         target_node = mock_sp.call_args.args[2]
         assert target_node == 2  # only node 2 is in range
+
+
+# ── _apply_route_preferences ───────────────────────────────────────
+
+
+def _make_pref_graph(
+    highway: str | list[str] = "residential",
+    surface: str | list[str] = "",
+    length: float = 100.0,
+) -> nx.MultiDiGraph:
+    """Build a three-node graph with a single edge carrying OSM-like attributes.
+
+    Edges: 0→1→2, each with the supplied ``highway``, ``surface``, and ``length``.
+    Reverse edges (1→0, 2→1) are also added so Dijkstra can traverse both ways.
+
+    Args:
+        highway: Value for the ``highway`` OSM tag (string or list).
+        surface: Value for the ``surface`` OSM tag (string or list, empty = absent).
+        length: Edge weight in metres.
+
+    Returns:
+        A ``nx.MultiDiGraph`` ready to be passed to ``_apply_route_preferences``.
+    """
+    g = nx.MultiDiGraph()
+    for i in range(3):
+        g.add_node(i, y=float(i), x=float(i))
+    edge_attrs: dict = {"highway": highway, "length": length}
+    if surface:
+        edge_attrs["surface"] = surface
+    for u, v in [(0, 1), (1, 0), (1, 2), (2, 1)]:
+        g.add_edge(u, v, **edge_attrs)
+    return g
+
+
+class TestApplyRoutePreferences:
+    """Tests for RouteGeneratorService._apply_route_preferences()."""
+
+    def test_busy_road_is_penalized(self):
+        """A primary highway with avoid_busy_roads=True gets a 5× length penalty."""
+        g = _make_pref_graph(highway="primary")
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.ANY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=True,
+        )
+        assert g[0][1][0]["length"] == pytest.approx(500.0)
+
+    def test_non_busy_road_unchanged(self):
+        """A residential highway with avoid_busy_roads=True is not penalized."""
+        g = _make_pref_graph(highway="residential")
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.ANY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=True,
+        )
+        assert g[0][1][0]["length"] == pytest.approx(100.0)
+
+    def test_pedestrian_path_boosted(self):
+        """A footway with pedestrian_paths=PREFER gets a 0.5× length reduction."""
+        g = _make_pref_graph(highway="footway")
+        RouteGeneratorService._apply_route_preferences(
+            g, SurfacePreference.ANY, PedestrianPaths.PREFER, avoid_busy_roads=False
+        )
+        assert g[0][1][0]["length"] == pytest.approx(50.0)
+
+    def test_pedestrian_path_no_preference_unchanged(self):
+        """A footway with pedestrian_paths=NO_PREFERENCE is left at original length."""
+        g = _make_pref_graph(highway="footway")
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.ANY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=False,
+        )
+        assert g[0][1][0]["length"] == pytest.approx(100.0)
+
+    def test_unpaved_surface_penalized(self):
+        """An edge with surface=gravel and PAVED_ONLY gets an 8× penalty."""
+        g = _make_pref_graph(surface="gravel")
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.PAVED_ONLY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=False,
+        )
+        assert g[0][1][0]["length"] == pytest.approx(800.0)
+
+    def test_likely_unpaved_highway_penalized(self):
+        """A track highway with no surface tag and PAVED_ONLY gets a 4× penalty."""
+        g = _make_pref_graph(highway="track")
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.PAVED_ONLY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=False,
+        )
+        assert g[0][1][0]["length"] == pytest.approx(400.0)
+
+    def test_any_surface_leaves_unpaved_unchanged(self):
+        """A gravel surface with surface_preference=ANY is not penalized."""
+        g = _make_pref_graph(surface="gravel")
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.ANY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=False,
+        )
+        assert g[0][1][0]["length"] == pytest.approx(100.0)
+
+    def test_multipliers_stack(self):
+        """A primary+gravel edge with PAVED_ONLY+avoid_busy_roads gets 5×8=40× penalty."""
+        g = _make_pref_graph(highway="primary", surface="gravel")
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.PAVED_ONLY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=True,
+        )
+        assert g[0][1][0]["length"] == pytest.approx(4000.0)
+
+    def test_no_preferences_leaves_graph_unchanged(self):
+        """With all neutral settings, no edge length is modified."""
+        g = _make_pref_graph(highway="residential", surface="asphalt")
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.ANY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=False,
+        )
+        for _u, _v, data in g.edges(data=True):
+            assert data["length"] == pytest.approx(100.0)
+
+    def test_list_valued_highway_tag_handled(self):
+        """OSMnx list-valued highway tags use the first element for classification."""
+        g = _make_pref_graph(highway=["primary", "residential"])
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.ANY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=True,
+        )
+        # "primary" is the first element → 5× penalty applies
+        assert g[0][1][0]["length"] == pytest.approx(500.0)
+
+    def test_list_valued_surface_tag_handled(self):
+        """OSMnx list-valued surface tags use the first element for classification."""
+        g = _make_pref_graph(surface=["gravel", "dirt"])
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.PAVED_ONLY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=False,
+        )
+        # "gravel" is the first element → 8× penalty applies
+        assert g[0][1][0]["length"] == pytest.approx(800.0)
+
+    def test_graph_remains_connected(self):
+        """After applying all penalties, a path still exists between end nodes."""
+        g = _make_pref_graph(highway="primary", surface="gravel")
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.PAVED_ONLY,
+            PedestrianPaths.PREFER,
+            avoid_busy_roads=True,
+        )
+        assert nx.has_path(g, 0, 2)

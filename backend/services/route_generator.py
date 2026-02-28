@@ -23,6 +23,45 @@ class RouteGeneratorService:
     executor to avoid blocking the async event loop.
     """
 
+    _BUSY_HIGHWAY_TYPES: frozenset[str] = frozenset(
+        {
+            "motorway",
+            "motorway_link",
+            "trunk",
+            "trunk_link",
+            "primary",
+            "primary_link",
+            "secondary",
+            "secondary_link",
+        }
+    )
+    _PEDESTRIAN_HIGHWAY_TYPES: frozenset[str] = frozenset(
+        {
+            "footway",
+            "path",
+            "pedestrian",
+            "steps",
+            "bridleway",
+        }
+    )
+    _UNPAVED_SURFACE_TAGS: frozenset[str] = frozenset(
+        {
+            "unpaved",
+            "gravel",
+            "ground",
+            "dirt",
+            "grass",
+            "sand",
+            "mud",
+            "earth",
+            "woodchips",
+            "pebblestone",
+            "compacted",
+            "fine_gravel",
+        }
+    )
+    _LIKELY_UNPAVED_HIGHWAY_TYPES: frozenset[str] = frozenset({"track", "bridleway"})
+
     async def generate(
         self,
         lat: float,
@@ -108,7 +147,6 @@ class RouteGeneratorService:
         Raises:
             HTTPException: 500 if no suitable route can be found.
         """
-        # Advanced criteria accepted but not yet applied — see routing branch.
         if route_type == RouteType.LOOP:
             radius = distance_meters * 0.55
         else:
@@ -116,6 +154,10 @@ class RouteGeneratorService:
 
         graph = ox.graph_from_point((lat, lon), dist=radius, network_type="walk")
         start_node = ox.nearest_nodes(graph, lon, lat)
+
+        self._apply_route_preferences(
+            graph, surface_preference, pedestrian_paths, avoid_busy_roads
+        )
 
         if route_type == RouteType.LOOP:
             return self._build_loop(graph, start_node, lat, lon, distance_meters)
@@ -262,6 +304,62 @@ class RouteGeneratorService:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _apply_route_preferences(
+        graph: Any,
+        surface_preference: SurfacePreference,
+        pedestrian_paths: PedestrianPaths,
+        avoid_busy_roads: bool,
+    ) -> None:
+        """Adjust edge ``length`` weights in-place based on user preferences.
+
+        Multiplicative penalties/boosts keep the graph fully connected:
+        - avoid_busy_roads=True    → 5× on motorway/trunk/primary/secondary edges
+        - pedestrian_paths=PREFER  → 0.5× on footway/path/pedestrian edges
+        - surface=PAVED_ONLY       → 8× on known-unpaved, 4× on likely-unpaved
+
+        Multipliers stack. OSMnx may store ``highway``/``surface`` as a list;
+        the first element is used in that case.
+
+        Args:
+            graph: A ``networkx.MultiDiGraph`` (as returned by OSMnx). Modified
+                in-place.
+            surface_preference: Preferred surface type.
+            pedestrian_paths: Preference for pedestrian-only paths.
+            avoid_busy_roads: Whether to penalize busy road types.
+        """
+        for _u, _v, data in graph.edges(data=True):
+            highway_raw = data.get("highway", "")
+            highway = highway_raw[0] if isinstance(highway_raw, list) else highway_raw
+            surface_raw = data.get("surface", "")
+            surface = surface_raw[0] if isinstance(surface_raw, list) else surface_raw
+
+            multiplier = 1.0
+
+            if (
+                avoid_busy_roads
+                and highway in RouteGeneratorService._BUSY_HIGHWAY_TYPES
+            ):
+                multiplier *= 5.0
+
+            if (
+                pedestrian_paths == PedestrianPaths.PREFER
+                and highway in RouteGeneratorService._PEDESTRIAN_HIGHWAY_TYPES
+            ):
+                multiplier *= 0.5
+
+            if surface_preference == SurfacePreference.PAVED_ONLY:
+                if surface in RouteGeneratorService._UNPAVED_SURFACE_TAGS:
+                    multiplier *= 8.0
+                elif (
+                    not surface
+                    and highway in RouteGeneratorService._LIKELY_UNPAVED_HIGHWAY_TYPES
+                ):
+                    multiplier *= 4.0
+
+            if multiplier != 1.0:
+                data["length"] = data["length"] * multiplier
 
     @staticmethod
     def _nodes_to_coords(graph: Any, nodes: list[int]) -> list[tuple[float, float]]:
