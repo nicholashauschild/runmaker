@@ -132,14 +132,20 @@ class RouteGeneratorService:
         start_lon: float,
         distance_meters: float,
     ) -> list[tuple[float, float]]:
-        """Build a loop route that returns to the start node.
+        """Build a loop route that returns to the start node via a different path.
 
         Strategy:
         1. Compute shortest-path lengths from the start node (Dijkstra).
-        2. Find candidate "turnaround" nodes at 45–55 % of the target distance.
+        2. Find candidate "turnaround" nodes at 40–50 % of the target distance.
         3. Pick the candidate furthest (straight-line) from the start to favour
            a circular shape over an out-and-back.
-        4. Route start → turnaround, then turnaround → start; concatenate.
+        4. Route start → turnaround (``path_out``).
+        5. Copy the graph and penalize all edges used by ``path_out`` (multiply
+           their ``length`` by 10×) so the return path is steered away from
+           the same streets.
+        6. Route turnaround → start on the penalized copy (``path_back``).
+        7. Concatenate ``path_out`` + ``path_back[1:]``; look up coordinates on
+           the original (unpenalized) graph.
 
         Args:
             graph: The OSMnx street graph.
@@ -161,7 +167,7 @@ class RouteGeneratorService:
             node
             for node, dist in lengths.items()
             if node != start_node
-            and 0.45 * distance_meters <= dist <= 0.55 * distance_meters
+            and 0.40 * distance_meters <= dist <= 0.50 * distance_meters
         ]
 
         if not candidates:
@@ -182,7 +188,13 @@ class RouteGeneratorService:
         )
 
         path_out = nx.shortest_path(graph, start_node, turnaround, weight="length")
-        path_back = nx.shortest_path(graph, turnaround, start_node, weight="length")
+
+        return_graph = graph.copy()
+        self._penalize_edges(return_graph, path_out)
+
+        path_back = nx.shortest_path(
+            return_graph, turnaround, start_node, weight="length"
+        )
 
         # Combine: drop the duplicate turnaround node at the junction.
         full_path = path_out + path_back[1:]
@@ -263,6 +275,32 @@ class RouteGeneratorService:
             Ordered list of ``(lat, lon)`` coordinate pairs.
         """
         return [(graph.nodes[n]["y"], graph.nodes[n]["x"]) for n in nodes]
+
+    @staticmethod
+    def _penalize_edges(graph: Any, path: list[int], penalty: float = 10.0) -> None:
+        """Multiply the ``length`` attribute of edges along ``path`` by ``penalty``.
+
+        Operates in-place on ``graph``. Both the forward edge ``u→v`` and the
+        reverse edge ``v→u`` are penalized so the return journey avoids streets
+        already used by the outbound leg.
+
+        Penalization multiplies rather than removes edges, so the graph remains
+        fully connected and Dijkstra can always find a path.
+
+        Args:
+            graph: A ``networkx.MultiDiGraph`` (as returned by OSMnx). Modified
+                in-place.
+            path: Ordered sequence of node IDs whose connecting edges should be
+                penalized.
+            penalty: Multiplier applied to the ``length`` attribute of each
+                affected edge. Defaults to ``10.0``.
+        """
+        for u, v in zip(path[:-1], path[1:]):
+            for direction in ((u, v), (v, u)):
+                src, dst = direction
+                if graph.has_edge(src, dst):
+                    for edge_data in graph[src][dst].values():
+                        edge_data["length"] = edge_data["length"] * penalty
 
     @staticmethod
     def _straight_line_distance(

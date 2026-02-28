@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
+import networkx as nx
 import pytest
 
 from backend.services.route_generator import RouteGeneratorService
@@ -83,7 +84,7 @@ class TestBuildLoop:
             }
         )
         distance_meters = 4000.0
-        # lengths: 0→2 = half = 2000 (within 45–55 % of 4000)
+        # lengths: 0→2 = 2000 (exactly 50 % of 4000, within 40–50 % band)
         lengths = {0: 0, 1: 1000, 2: 2000, 3: 3000}
 
         with (
@@ -92,6 +93,9 @@ class TestBuildLoop:
                 return_value=lengths,
             ),
             patch("backend.services.route_generator.nx.shortest_path") as mock_sp,
+            patch(
+                "backend.services.route_generator.RouteGeneratorService._penalize_edges"
+            ),
         ):
             # out: 0 → 2; back: 2 → 0
             mock_sp.side_effect = [[0, 1, 2], [2, 3, 0]]
@@ -107,7 +111,7 @@ class TestBuildLoop:
         from fastapi import HTTPException
 
         graph = _make_graph({0: (42.0, -71.0), 1: (43.0, -72.0)})
-        # Neither node is in the 45–55 % band for 10 km target.
+        # Neither node is in the 40–50 % band for 10 km target.
         lengths = {0: 0, 1: 9500}  # 9500 / 10000 = 95 % — too far
 
         with patch(
@@ -129,8 +133,8 @@ class TestBuildLoop:
             }
         )
         distance_meters = 4000.0
-        # Both candidates in the 45–55 % band.
-        lengths = {0: 0, 10: 1900, 11: 2100}
+        # Both candidates in the 40–50 % band (40 % = 1600, 50 % = 2000).
+        lengths = {0: 0, 10: 1700, 11: 1900}
 
         with (
             patch(
@@ -138,6 +142,9 @@ class TestBuildLoop:
                 return_value=lengths,
             ),
             patch("backend.services.route_generator.nx.shortest_path") as mock_sp,
+            patch(
+                "backend.services.route_generator.RouteGeneratorService._penalize_edges"
+            ),
         ):
             mock_sp.side_effect = [[0, 11], [11, 0]]
             service._build_loop(graph, 0, 42.0, -71.0, distance_meters)
@@ -145,6 +152,65 @@ class TestBuildLoop:
         # First shortest_path call should target node 11 (the distant one).
         first_call_args = mock_sp.call_args_list[0]
         assert first_call_args.args[2] == 11
+
+
+# ── _penalize_edges ────────────────────────────────────────────────
+
+
+def _make_digraph() -> nx.MultiDiGraph:
+    """Build a small bidirectional MultiDiGraph with three nodes.
+
+    Edges: 0↔1 and 1↔2, each with ``length=100.0``.
+    """
+    g = nx.MultiDiGraph()
+    for i in range(3):
+        g.add_node(i, y=float(i), x=float(i))
+    g.add_edge(0, 1, length=100.0)
+    g.add_edge(1, 0, length=100.0)
+    g.add_edge(1, 2, length=100.0)
+    g.add_edge(2, 1, length=100.0)
+    return g
+
+
+class TestPenalizeEdges:
+    """Tests for RouteGeneratorService._penalize_edges()."""
+
+    def test_forward_edges_are_penalized(self):
+        """The forward edge on the path has its length multiplied by the penalty."""
+        g = _make_digraph()
+        RouteGeneratorService._penalize_edges(g, [0, 1])
+        assert g[0][1][0]["length"] == pytest.approx(1000.0)
+
+    def test_reverse_edges_are_penalized(self):
+        """The reverse edge on the path also has its length multiplied."""
+        g = _make_digraph()
+        RouteGeneratorService._penalize_edges(g, [0, 1])
+        assert g[1][0][0]["length"] == pytest.approx(1000.0)
+
+    def test_unrelated_edges_are_not_penalized(self):
+        """Edges not on the path are left unchanged."""
+        g = _make_digraph()
+        RouteGeneratorService._penalize_edges(g, [0, 1])
+        assert g[1][2][0]["length"] == pytest.approx(100.0)
+
+    def test_penalty_multiplier_is_applied(self):
+        """A custom penalty multiplier is respected."""
+        g = _make_digraph()
+        RouteGeneratorService._penalize_edges(g, [0, 1], penalty=5.0)
+        assert g[0][1][0]["length"] == pytest.approx(500.0)
+
+    def test_single_node_path_does_nothing(self):
+        """A path with a single node has no edges to penalize."""
+        g = _make_digraph()
+        RouteGeneratorService._penalize_edges(g, [0])
+        assert g[0][1][0]["length"] == pytest.approx(100.0)
+        assert g[1][0][0]["length"] == pytest.approx(100.0)
+
+    def test_graph_remains_fully_connected(self):
+        """After penalization the graph is still connected end-to-end."""
+        g = _make_digraph()
+        RouteGeneratorService._penalize_edges(g, [0, 1])
+        assert nx.has_path(g, 0, 2)
 
 
 # ── _build_point_to_point ─────────────────────────────────────────
