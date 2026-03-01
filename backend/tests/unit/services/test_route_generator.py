@@ -2,10 +2,11 @@
 
 from unittest.mock import MagicMock, patch
 
+import httpx
 import networkx as nx
 import pytest
 
-from backend.models.route import PedestrianPaths, SurfacePreference
+from backend.models.route import ElevationPreference, PedestrianPaths, SurfacePreference
 from backend.services.route_generator import RouteGeneratorService
 
 
@@ -465,3 +466,244 @@ class TestApplyRoutePreferences:
             avoid_busy_roads=True,
         )
         assert nx.has_path(g, 0, 2)
+
+
+# ── Elevation helpers ──────────────────────────────────────────────
+
+
+def _make_grade_graph(grade: float = 0.0, length: float = 100.0) -> nx.MultiDiGraph:
+    """Build a two-node graph with a pre-computed grade attribute on each edge.
+
+    Edges: 0→1 (grade=grade) and 1→0 (grade=-grade), each with the given length.
+    Simulates a graph where _add_edge_grades has already run.
+
+    Args:
+        grade: The slope of the 0→1 edge (rise/run).
+        length: Edge length in metres.
+
+    Returns:
+        A ``nx.MultiDiGraph`` ready for ``_apply_elevation_preference``.
+    """
+    g = nx.MultiDiGraph()
+    g.add_node(0, y=0.0, x=0.0)
+    g.add_node(1, y=0.01, x=0.0)
+    g.add_edge(0, 1, length=length, grade=grade)
+    g.add_edge(1, 0, length=length, grade=-grade)
+    return g
+
+
+# ── _fetch_elevations ──────────────────────────────────────────────
+
+
+class TestFetchElevations:
+    """Tests for RouteGeneratorService._fetch_elevations()."""
+
+    def test_elevations_set_on_nodes(self):
+        """Elevation values from the API are stored on each node."""
+        g = nx.MultiDiGraph()
+        g.add_node(0, y=42.0, x=-71.0)
+        g.add_node(1, y=42.1, x=-71.1)
+
+        mock_response = MagicMock()
+        mock_response.json.return_value = {
+            "results": [{"elevation": 10.0}, {"elevation": 25.0}]
+        }
+
+        mock_client = MagicMock()
+        mock_client.__enter__ = MagicMock(return_value=mock_client)
+        mock_client.__exit__ = MagicMock(return_value=False)
+        mock_client.post.return_value = mock_response
+
+        with patch(
+            "backend.services.route_generator.httpx.Client", return_value=mock_client
+        ):
+            RouteGeneratorService._fetch_elevations(g)
+
+        assert g.nodes[0]["elevation"] == 10.0
+        assert g.nodes[1]["elevation"] == 25.0
+
+    def test_network_error_does_not_raise(self):
+        """A network error is swallowed; nodes have no elevation attribute."""
+        g = nx.MultiDiGraph()
+        g.add_node(0, y=42.0, x=-71.0)
+
+        mock_client = MagicMock()
+        mock_client.__enter__ = MagicMock(return_value=mock_client)
+        mock_client.__exit__ = MagicMock(return_value=False)
+        mock_client.post.side_effect = httpx.RequestError("connection failed")
+
+        with patch(
+            "backend.services.route_generator.httpx.Client", return_value=mock_client
+        ):
+            RouteGeneratorService._fetch_elevations(g)  # must not raise
+
+        assert "elevation" not in g.nodes[0]
+
+    def test_non_200_response_does_not_raise(self):
+        """A non-200 HTTP response is swallowed; nodes have no elevation attribute."""
+        g = nx.MultiDiGraph()
+        g.add_node(0, y=42.0, x=-71.0)
+
+        mock_response = MagicMock()
+        mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "404", request=MagicMock(), response=MagicMock()
+        )
+
+        mock_client = MagicMock()
+        mock_client.__enter__ = MagicMock(return_value=mock_client)
+        mock_client.__exit__ = MagicMock(return_value=False)
+        mock_client.post.return_value = mock_response
+
+        with patch(
+            "backend.services.route_generator.httpx.Client", return_value=mock_client
+        ):
+            RouteGeneratorService._fetch_elevations(g)  # must not raise
+
+        assert "elevation" not in g.nodes[0]
+
+    def test_node_count_matches_request(self):
+        """The POST body contains one location entry per graph node."""
+        g = nx.MultiDiGraph()
+        g.add_node(0, y=42.0, x=-71.0)
+        g.add_node(1, y=42.1, x=-71.1)
+        g.add_node(2, y=42.2, x=-71.2)
+
+        mock_response = MagicMock()
+        mock_response.json.return_value = {
+            "results": [
+                {"elevation": 10.0},
+                {"elevation": 15.0},
+                {"elevation": 20.0},
+            ]
+        }
+
+        mock_client = MagicMock()
+        mock_client.__enter__ = MagicMock(return_value=mock_client)
+        mock_client.__exit__ = MagicMock(return_value=False)
+        mock_client.post.return_value = mock_response
+
+        with patch(
+            "backend.services.route_generator.httpx.Client", return_value=mock_client
+        ):
+            RouteGeneratorService._fetch_elevations(g)
+
+        call_kwargs = mock_client.post.call_args
+        payload = call_kwargs.kwargs["json"]
+        assert len(payload["locations"]) == 3
+
+
+# ── _add_edge_grades ───────────────────────────────────────────────
+
+
+class TestAddEdgeGrades:
+    """Tests for RouteGeneratorService._add_edge_grades()."""
+
+    def test_uphill_grade_is_positive(self):
+        """An edge that climbs has a positive grade value."""
+        g = nx.MultiDiGraph()
+        g.add_node(0, y=0.0, x=0.0, elevation=0.0)
+        g.add_node(1, y=0.01, x=0.0, elevation=10.0)
+        g.add_edge(0, 1, length=100.0)
+
+        RouteGeneratorService._add_edge_grades(g)
+
+        assert g[0][1][0]["grade"] == pytest.approx(0.1)
+
+    def test_downhill_grade_is_negative(self):
+        """An edge that descends has a negative grade value."""
+        g = nx.MultiDiGraph()
+        g.add_node(0, y=0.0, x=0.0, elevation=10.0)
+        g.add_node(1, y=0.01, x=0.0, elevation=0.0)
+        g.add_edge(0, 1, length=100.0)
+
+        RouteGeneratorService._add_edge_grades(g)
+
+        assert g[0][1][0]["grade"] == pytest.approx(-0.1)
+
+    def test_missing_elevation_skips_edge(self):
+        """Edges where a node lacks elevation are not assigned a grade."""
+        g = nx.MultiDiGraph()
+        g.add_node(0, y=0.0, x=0.0)  # no elevation
+        g.add_node(1, y=0.01, x=0.0, elevation=10.0)
+        g.add_edge(0, 1, length=100.0)
+
+        RouteGeneratorService._add_edge_grades(g)
+
+        assert "grade" not in g[0][1][0]
+
+    def test_zero_length_edge_skipped(self):
+        """A zero-length edge is skipped to avoid division by zero."""
+        g = nx.MultiDiGraph()
+        g.add_node(0, y=0.0, x=0.0, elevation=0.0)
+        g.add_node(1, y=0.0, x=0.0, elevation=10.0)
+        g.add_edge(0, 1, length=0.0)
+
+        RouteGeneratorService._add_edge_grades(g)  # must not raise
+
+        assert "grade" not in g[0][1][0]
+
+
+# ── _apply_elevation_preference ────────────────────────────────────
+
+
+class TestApplyElevationPreference:
+    """Tests for RouteGeneratorService._apply_elevation_preference()."""
+
+    def test_no_preference_leaves_graph_unchanged(self):
+        """NO_PREFERENCE leaves all edge lengths unmodified."""
+        g = _make_grade_graph(grade=0.1)
+        RouteGeneratorService._apply_elevation_preference(
+            g, ElevationPreference.NO_PREFERENCE
+        )
+        for _u, _v, data in g.edges(data=True):
+            assert data["length"] == pytest.approx(100.0)
+
+    def test_flat_penalizes_steep_edge(self):
+        """FLAT applies a 5× penalty to edges steeper than 5 %."""
+        g = _make_grade_graph(grade=0.1)  # 10 % grade — above threshold
+        RouteGeneratorService._apply_elevation_preference(g, ElevationPreference.FLAT)
+        assert g[0][1][0]["length"] == pytest.approx(500.0)
+
+    def test_flat_leaves_gentle_edge_unchanged(self):
+        """FLAT does not penalize edges at or below the 5 % threshold."""
+        g = _make_grade_graph(grade=0.01)  # 1 % grade — below threshold
+        RouteGeneratorService._apply_elevation_preference(g, ElevationPreference.FLAT)
+        assert g[0][1][0]["length"] == pytest.approx(100.0)
+
+    def test_hilly_penalizes_gentle_edge(self):
+        """HILLY applies a 3× penalty to edges flatter than 2 %."""
+        g = _make_grade_graph(grade=0.01)  # 1 % grade — below threshold
+        RouteGeneratorService._apply_elevation_preference(g, ElevationPreference.HILLY)
+        assert g[0][1][0]["length"] == pytest.approx(300.0)
+
+    def test_hilly_leaves_steep_edge_unchanged(self):
+        """HILLY does not penalize edges at or above the 2 % threshold."""
+        g = _make_grade_graph(grade=0.1)  # 10 % grade — above threshold
+        RouteGeneratorService._apply_elevation_preference(g, ElevationPreference.HILLY)
+        assert g[0][1][0]["length"] == pytest.approx(100.0)
+
+    def test_elevation_and_surface_multipliers_stack(self):
+        """Surface and elevation penalties multiply together on the same edge."""
+        # Build a graph with surface=gravel and pre-set grade of 10 %
+        g = nx.MultiDiGraph()
+        g.add_node(0, y=0.0, x=0.0)
+        g.add_node(1, y=0.01, x=0.0)
+        g.add_edge(
+            0, 1, length=100.0, highway="residential", surface="gravel", grade=0.1
+        )
+        g.add_edge(
+            1, 0, length=100.0, highway="residential", surface="gravel", grade=-0.1
+        )
+
+        # Apply surface preference first (gravel + PAVED_ONLY → 8×)
+        RouteGeneratorService._apply_route_preferences(
+            g,
+            SurfacePreference.PAVED_ONLY,
+            PedestrianPaths.NO_PREFERENCE,
+            avoid_busy_roads=False,
+        )
+        # Then apply elevation preference (grade=0.1 > 0.05 + FLAT → 5×)
+        RouteGeneratorService._apply_elevation_preference(g, ElevationPreference.FLAT)
+
+        # 100 × 8 (surface) × 5 (elevation) = 4000
+        assert g[0][1][0]["length"] == pytest.approx(4000.0)

@@ -1,9 +1,11 @@
 """Route generation service — builds running routes from OSM graph data."""
 
 import asyncio
+import logging
 import math
 from typing import Any
 
+import httpx
 import networkx as nx
 import osmnx as ox
 from fastapi import HTTPException
@@ -14,6 +16,8 @@ from backend.models.route import (
     RouteType,
     SurfacePreference,
 )
+
+_logger = logging.getLogger(__name__)
 
 
 class RouteGeneratorService:
@@ -61,6 +65,12 @@ class RouteGeneratorService:
         }
     )
     _LIKELY_UNPAVED_HIGHWAY_TYPES: frozenset[str] = frozenset({"track", "bridleway"})
+
+    _OPEN_ELEVATION_URL: str = "https://api.open-elevation.com/api/v1/lookup"
+    _STEEP_GRADE_THRESHOLD: float = 0.05  # 5 %  — steeper edges penalized for FLAT
+    _GENTLE_GRADE_THRESHOLD: float = 0.02  # 2 %  — flatter edges penalized for HILLY
+    _FLAT_PENALTY: float = 5.0  # ×5 on steep edges when FLAT preferred
+    _HILLY_PENALTY: float = 3.0  # ×3 on gentle edges when HILLY preferred
 
     async def generate(
         self,
@@ -158,6 +168,11 @@ class RouteGeneratorService:
         self._apply_route_preferences(
             graph, surface_preference, pedestrian_paths, avoid_busy_roads
         )
+
+        if elevation_preference != ElevationPreference.NO_PREFERENCE:
+            self._fetch_elevations(graph)
+            self._add_edge_grades(graph)
+            self._apply_elevation_preference(graph, elevation_preference)
 
         if route_type == RouteType.LOOP:
             return self._build_loop(graph, start_node, lat, lon, distance_meters)
@@ -360,6 +375,99 @@ class RouteGeneratorService:
 
             if multiplier != 1.0:
                 data["length"] = data["length"] * multiplier
+
+    @staticmethod
+    def _fetch_elevations(graph: Any) -> None:
+        """Fetch elevation data for all graph nodes from the Open-Elevation API.
+
+        Assigns ``graph.nodes[node_id]["elevation"]`` (metres above sea level) for
+        each node. On any failure (network error, non-200 response, malformed JSON)
+        a warning is logged and the method returns silently — route generation
+        continues without elevation weighting.
+
+        Args:
+            graph: A ``networkx.MultiDiGraph`` (as returned by OSMnx). Node
+                attributes are modified in-place.
+        """
+        node_ids = list(graph.nodes)
+        locations = [
+            {"latitude": graph.nodes[n]["y"], "longitude": graph.nodes[n]["x"]}
+            for n in node_ids
+        ]
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                response = client.post(
+                    RouteGeneratorService._OPEN_ELEVATION_URL,
+                    json={"locations": locations},
+                )
+                response.raise_for_status()
+                results = response.json()["results"]
+        except Exception as exc:
+            _logger.warning("Elevation fetch failed: %s", exc)
+            return
+
+        for node_id, result in zip(node_ids, results):
+            graph.nodes[node_id]["elevation"] = result["elevation"]
+
+    @staticmethod
+    def _add_edge_grades(graph: Any) -> None:
+        """Compute and assign a ``grade`` attribute to each graph edge.
+
+        ``grade`` is rise-over-run: positive uphill (u → v), negative downhill.
+        Edges where either endpoint lacks ``"elevation"``, or where ``length`` is
+        zero or negative, are silently skipped.
+
+        Args:
+            graph: A ``networkx.MultiDiGraph`` with node ``"elevation"`` attributes
+                (as populated by ``_fetch_elevations``). Modified in-place.
+        """
+        for u, v, data in graph.edges(data=True):
+            if data["length"] <= 0:
+                continue
+            u_node = graph.nodes[u]
+            v_node = graph.nodes[v]
+            if "elevation" not in u_node or "elevation" not in v_node:
+                continue
+            data["grade"] = (v_node["elevation"] - u_node["elevation"]) / data["length"]
+
+    @staticmethod
+    def _apply_elevation_preference(
+        graph: Any,
+        elevation_preference: ElevationPreference,
+    ) -> None:
+        """Adjust edge ``length`` weights in-place based on elevation preference.
+
+        - ``FLAT``:  edges steeper than ``_STEEP_GRADE_THRESHOLD`` (5 %) are
+          penalized by ``_FLAT_PENALTY`` (5×).
+        - ``HILLY``: edges flatter than ``_GENTLE_GRADE_THRESHOLD`` (2 %) are
+          penalized by ``_HILLY_PENALTY`` (3×).
+        - ``NO_PREFERENCE``: returns immediately.
+
+        Only edges carrying a ``"grade"`` key are evaluated; others are unchanged.
+
+        Args:
+            graph: A ``networkx.MultiDiGraph`` with optional ``"grade"`` edge
+                attributes. Modified in-place.
+            elevation_preference: The user's elevation profile preference.
+        """
+        if elevation_preference == ElevationPreference.NO_PREFERENCE:
+            return
+
+        for _u, _v, data in graph.edges(data=True):
+            grade = data.get("grade")
+            if grade is None:
+                continue
+
+            if elevation_preference == ElevationPreference.FLAT:
+                if abs(grade) > RouteGeneratorService._STEEP_GRADE_THRESHOLD:
+                    data["length"] = (
+                        data["length"] * RouteGeneratorService._FLAT_PENALTY
+                    )
+            elif elevation_preference == ElevationPreference.HILLY:
+                if abs(grade) < RouteGeneratorService._GENTLE_GRADE_THRESHOLD:
+                    data["length"] = (
+                        data["length"] * RouteGeneratorService._HILLY_PENALTY
+                    )
 
     @staticmethod
     def _nodes_to_coords(graph: Any, nodes: list[int]) -> list[tuple[float, float]]:
