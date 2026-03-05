@@ -101,7 +101,7 @@ class RouteGeneratorService:
         Raises:
             HTTPException: 500 if a route cannot be generated.
         """
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         try:
             coordinates = await loop.run_in_executor(
                 None,

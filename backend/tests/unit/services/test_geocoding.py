@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -99,3 +100,21 @@ class TestGeocode:
         )
         assert params.get("format") == "json"
         assert params.get("limit") == 1
+
+    async def test_nominatim_http_error_propagates(self, service: GeocodingService):
+        """An httpx.HTTPStatusError from raise_for_status propagates out of geocode()."""
+        mock_response = MagicMock()
+        mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "503", request=MagicMock(), response=MagicMock()
+        )
+
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.get = AsyncMock(return_value=mock_response)
+
+        with patch(
+            "backend.services.geocoding.httpx.AsyncClient", return_value=mock_client
+        ):
+            with pytest.raises(httpx.HTTPStatusError):
+                await service.geocode("Boston Common, Boston MA")
