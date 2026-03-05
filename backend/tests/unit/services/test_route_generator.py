@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import networkx as nx
 import pytest
+from fastapi import HTTPException
 
 from backend.models.route import ElevationPreference, PedestrianPaths, SurfacePreference
 from backend.services.route_generator import RouteGeneratorService
@@ -31,6 +32,29 @@ def _make_graph(nodes: dict[int, tuple[float, float]]) -> MagicMock:
 def service() -> RouteGeneratorService:
     """Return a fresh RouteGeneratorService."""
     return RouteGeneratorService()
+
+
+# ── generate ───────────────────────────────────────────────────────
+
+
+class TestGenerate:
+    """Tests for the async generate() wrapper."""
+
+    async def test_http_exception_is_reraised(self, service: RouteGeneratorService):
+        """An HTTPException raised by _generate_sync propagates unchanged."""
+        exc = HTTPException(status_code=500, detail="sync error")
+        with patch.object(service, "_generate_sync", side_effect=exc):
+            with pytest.raises(HTTPException) as exc_info:
+                await service.generate(42.0, -71.0, 5000.0, MagicMock())
+        assert exc_info.value.status_code == 500
+        assert exc_info.value is exc
+
+    async def test_generic_exception_becomes_500(self, service: RouteGeneratorService):
+        """A non-HTTP exception raised by _generate_sync is wrapped in a 500."""
+        with patch.object(service, "_generate_sync", side_effect=ValueError("boom")):
+            with pytest.raises(HTTPException) as exc_info:
+                await service.generate(42.0, -71.0, 5000.0, MagicMock())
+        assert exc_info.value.status_code == 500
 
 
 # ── _straight_line_distance ────────────────────────────────────────

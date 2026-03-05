@@ -61,7 +61,24 @@ class TestGenerateRouteHandler:
         ):
             return await generate_route(request)
 
-    async def test_km_distance_converted_correctly(self):
+    @pytest.fixture
+    def mock_generate(self):
+        """Patch _route_generator_service.generate and yield the mock."""
+        with (
+            patch(
+                "backend.api.v1.routes._geocoding_service.geocode",
+                new_callable=AsyncMock,
+                return_value=(42.36, -71.06),
+            ),
+            patch(
+                "backend.api.v1.routes._route_generator_service.generate",
+                new_callable=AsyncMock,
+                return_value=self._MOCK_COORDS,
+            ) as mock_gen,
+        ):
+            yield mock_gen
+
+    async def test_km_distance_converted_correctly(self, mock_generate):
         """5 km should be passed as 5000 metres to the route generator."""
         request = RouteRequest(
             start_location="Boston Common",
@@ -69,23 +86,10 @@ class TestGenerateRouteHandler:
             distance_unit=DistanceUnit.KM,
             route_type=RouteType.LOOP,
         )
-        with (
-            patch(
-                "backend.api.v1.routes._geocoding_service.geocode",
-                new_callable=AsyncMock,
-                return_value=(42.36, -71.06),
-            ),
-            patch(
-                "backend.api.v1.routes._route_generator_service.generate",
-                new_callable=AsyncMock,
-                return_value=self._MOCK_COORDS,
-            ) as mock_gen,
-        ):
-            await generate_route(request)
+        await generate_route(request)
+        assert mock_generate.call_args.args[2] == pytest.approx(5000.0)
 
-        assert mock_gen.call_args.args[2] == pytest.approx(5000.0)
-
-    async def test_miles_distance_converted_correctly(self):
+    async def test_miles_distance_converted_correctly(self, mock_generate):
         """3.1 miles should be passed as ~4989 metres to the route generator."""
         request = RouteRequest(
             start_location="Boston Common",
@@ -93,21 +97,10 @@ class TestGenerateRouteHandler:
             distance_unit=DistanceUnit.MILES,
             route_type=RouteType.LOOP,
         )
-        with (
-            patch(
-                "backend.api.v1.routes._geocoding_service.geocode",
-                new_callable=AsyncMock,
-                return_value=(42.36, -71.06),
-            ),
-            patch(
-                "backend.api.v1.routes._route_generator_service.generate",
-                new_callable=AsyncMock,
-                return_value=self._MOCK_COORDS,
-            ) as mock_gen,
-        ):
-            await generate_route(request)
-
-        assert mock_gen.call_args.args[2] == pytest.approx(3.1 * 1609.344, rel=1e-4)
+        await generate_route(request)
+        assert mock_generate.call_args.args[2] == pytest.approx(
+            3.1 * 1609.344, rel=1e-4
+        )
 
     async def test_geocoding_400_propagates(self):
         """A 400 from GeocodingService surfaces as a 400 HTTPException."""

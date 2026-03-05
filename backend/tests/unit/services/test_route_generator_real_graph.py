@@ -12,6 +12,7 @@ Test distances are sized to fit comfortably within that graph.
 from unittest.mock import patch
 
 import pytest
+from fastapi import HTTPException
 
 from backend.models.route import RouteType
 from backend.services.route_generator import RouteGeneratorService
@@ -86,8 +87,6 @@ class TestLoopRouteRealGraph:
 
     def test_loop_raises_when_distance_too_large_for_graph(self, service, boston_graph):
         """A distance that puts the turnaround outside the graph raises HTTP 500."""
-        from fastapi import HTTPException
-
         # 10 km loop needs a turnaround at ~5 km — far beyond the 600 m fixture.
         with pytest.raises(HTTPException) as exc_info:
             self._run(service, boston_graph, 10_000.0)
@@ -98,6 +97,7 @@ class TestPointToPointRouteRealGraph:
     """Point-to-point route generation against the real Boston Common graph."""
 
     def _run(self, service, boston_graph, distance_meters: float):
+        """Run _generate_sync with the fixture graph substituted for the download."""
         with patch(
             "backend.services.route_generator.ox.graph_from_point",
             return_value=boston_graph,
@@ -139,8 +139,6 @@ class TestPointToPointRouteRealGraph:
 
     def test_p2p_raises_when_distance_too_large_for_graph(self, service, boston_graph):
         """A distance that puts the endpoint outside the graph raises HTTP 500."""
-        from fastapi import HTTPException
-
         with pytest.raises(HTTPException) as exc_info:
             self._run(service, boston_graph, 10_000.0)
         assert exc_info.value.status_code == 500
